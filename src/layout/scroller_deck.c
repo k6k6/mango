@@ -520,28 +520,9 @@ void scroller_deck_exchange(Client *c1, Client *c2) {
 		return;
 	Client *master = c1->ismaster ? c1 : c2;
 	Client *deck = c1->ismaster ? c2 : c1;
-	tab_replace_client(deck, master);
+	tab_replace_client_in_tag(m, get_mon_curtag(m), deck, master);
 	tab_sync_focus(master);
 	wl_list_safe_reinsert_next(&c1->flink, &c2->flink);
-}
-
-/* Switching tags detaches the old tab chain and clears its active marker. If
- * focus returns to a master, restore the most recently focused deck member
- * instead of selecting the first tab when rebuilding the chain. */
-Client *scroller_deck_tab_focus(Client *head) {
-	if (!head || !scroller_deck_is_layout(head->mon))
-		return NULL;
-	Client *c;
-	wl_list_for_each(c, &server.focus_stack, flink) {
-		if (c->mon != head->mon)
-			continue;
-		Client *h = c;
-		while (h->tab_prev)
-			h = h->tab_prev;
-		if (h == head)
-			return c;
-	}
-	return NULL;
 }
 
 int32_t focus_deck(const Arg *arg) {

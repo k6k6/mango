@@ -266,6 +266,14 @@ def exercise(s):
     s.focus("C")
     s.open("F")
     s.check("insert-after-tab", list("AEBCFD"), list("AE"), list("BCFD"))
+    if s.pointer_helper:
+        s.dispatch("centerwin")
+        for i, name in enumerate("BCFD"):
+            tab = s.by_name()["F"]
+            s.pointer(tab["x"] + tab["width"] * (2 * i + 1) / 8,
+                      tab["y"] - 16, click=True)
+            assert s.get("focusing-client")["title"] == name, ("inserted tab slot", i, name)
+        s.focus("F")
 
     s.dispatch("inc_scroller_master_count,+1")
     s.check("increment", list("AEFBCD"), list("AEF"), list("BCD"))

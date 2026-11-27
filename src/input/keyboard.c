@@ -12,6 +12,7 @@
 #include "mango/manage/misc.h"
 #include "mango/manage/monitor.h"
 #include "mango/switcher/switcher.h"
+#include "mango/workspace_overview/workspace_overview.h"
 #include <wlr/backend/libinput.h>
 #include <wlr/interfaces/wlr_keyboard.h>
 #include <wlr/types/wlr_compositor.h>
@@ -724,6 +725,8 @@ void handle_keyboard_key(struct wl_listener *listener, void *data) {
 
 	int32_t handled = 0;
 	uint32_t mods = wlr_keyboard_get_modifiers(group->keyboard);
+	bool wsov_active = !server.session_locked && workspace_overview_is_active();
+	bool wsov_intercepts_keyboard = wsov_active && !server.exclusive_focus;
 
 	wlr_idle_notifier_v1_notify_activity(server.idle_notifier, server.seat);
 
@@ -773,6 +776,34 @@ void handle_keyboard_key(struct wl_listener *listener, void *data) {
 		handled = 1;
 	}
 
+	/* The workspace overview is modal. Presses which are not bindings and
+	 * are not handled by its navigation must not leak to a hidden client.
+	 * Mark the press so its matching release is swallowed without changing
+	 * the normal handling of keys which were already held before entry. */
+	if (wsov_intercepts_keyboard &&
+		event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+		/* Mark before navigation can move focus. client_notify_enter() excludes
+		 * consumed keycodes, so the held navigation key is not replayed to the
+		 * newly focused client. */
+		keyboard_mark_bound_key(keycode);
+
+		/* Configured shortcuts keep priority while the workspace overview is
+		 * open. Only unmodified keys which did not match a binding navigate. */
+		if (!handled && CLEANMASK(mods) == 0) {
+			for (i = 0; i < nsyms; i++) {
+				if (workspace_overview_handle_key(syms[i])) {
+					handled = 1;
+					break;
+				}
+			}
+		}
+
+		server.last_hold_keycode = 0;
+		group->nsyms = 0;
+		wl_event_source_timer_update(group->key_repeat_source, 0);
+		return;
+	}
+
 	if (handled && group->keyboard->repeat_info.delay > 0 &&
 		event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
 		group->mods = mods;
@@ -816,7 +847,7 @@ void handle_keyboard_key(struct wl_listener *listener, void *data) {
 #endif
 		;
 	/* passed keys don't get repeated */
-	if (pass && syms)
+	if (!workspace_overview_is_active() && pass && syms)
 		hit_global = keyboard_process_global_keypress(
 			last_surface, group->keyboard, event, mods, syms[0], keycode);
 
@@ -939,7 +970,7 @@ void reset_keyboard_layout(void) {
 
 	wlr_keyboard_set_keymap(keyboard, new_keymap);
 
-	wlr_keyboard_notify_modifiers(keyboard, depressed, latched, locked_mods, 0);
+	wlr_keyboard_notify_modifiers(keyboard, depressed, latched, locked_mods, current);
 	keyboard->modifiers.group = current; // Keep the same layout index
 
 	// Update seat
@@ -957,12 +988,8 @@ void reset_keyboard_layout(void) {
 		struct wlr_keyboard *tkb = (struct wlr_keyboard *)id->device_data;
 
 		wlr_keyboard_set_keymap(tkb, keyboard->keymap);
-		wlr_keyboard_notify_modifiers(tkb, depressed, latched, locked_mods, 0);
-		tkb->modifiers.group = 0;
-
-		// 7. Update the seat
-		wlr_seat_set_keyboard(server.seat, tkb);
-		wlr_seat_keyboard_notify_modifiers(server.seat, &tkb->modifiers);
+		wlr_keyboard_notify_modifiers(tkb, depressed, latched, locked_mods, current);
+		tkb->modifiers.group = current;
 	}
 
 	// Cleanup

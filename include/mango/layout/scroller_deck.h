@@ -63,6 +63,5 @@ int32_t scroller_deck_same_stack(Client *sc, Client *tc, Client *fc);
 Client *scroller_deck_insert_anchor(Client *sel, Client *at_client);
 Client *scroller_deck_focus_after_close(Client *c);
 void scroller_deck_exchange(Client *c1, Client *c2);
-Client *scroller_deck_tab_focus(Client *head);
 
 #endif
