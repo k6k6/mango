@@ -175,7 +175,7 @@ binds=SUPER,q,killclient
         assert actual == name, (command, "focus", actual, name)
 
     def expect_active(self, command, focus, active, client=None):
-        """focusdeck with focus outside the deck: focus stays, the tab moves."""
+        """Check the active tab while keyboard focus stays outside the deck."""
         self.dispatch(command, client)
         actual = self.get("focusing-client").get("title")
         assert actual == focus, (command, "focus", actual, focus)
@@ -1057,6 +1057,15 @@ def exercise_floating_root(s):
     for the active deck member, so the deck is still arranged."""
     for name in "ABCDE":
         s.open(name)
+
+    # The active tab and column both fall back to the last focused member.
+    s.focus("C")
+    s.focus("E")
+    client_id = s.by_name()["E"]["id"]
+    s.expect_active("togglefloating", "E", "C", client_id)
+    s.dispatch("togglefloating", client_id)
+    print("PASS floating-active-tab-focus-history", flush=True)
+
     s.dispatch("setoption,scroller_prefer_overspread,0")
     s.focus("E")
     s.dispatch("centerwin")

@@ -162,8 +162,9 @@ static void tab_node_append(struct TagTabState *state,
 	state->tail = node;
 }
 
-static void tab_node_remove(struct TagTabState *state,
+static void tab_node_remove(Monitor *m, uint32_t tag,
 							struct TagTabNode *node) {
+	struct TagTabState *state = m->pertag->tab_state[tag];
 	if (!state || !node)
 		return;
 
@@ -177,8 +178,18 @@ static void tab_node_remove(struct TagTabState *state,
 		state->tail = node->prev;
 	if (state->count > 0)
 		state->count--;
-	if (node->client && state->focus_id == node->client->id)
-		state->focus_id = 0;
+	if (node->client && state->focus_id == node->client->id) {
+		Client *fallback = NULL;
+		/* scroller-deck restores the active column from focus history. */
+		const Layout *layout = m->pertag->ltidxs[tag];
+		if (!layout || layout->id != SCROLLER_DECK) {
+			if (node->prev)
+				fallback = node->prev->client;
+			else if (node->next)
+				fallback = node->next->client;
+		}
+		state->focus_id = fallback ? fallback->id : 0;
+	}
 
 	struct TagTabNode **link = &state->all_first;
 	while (*link && *link != node)
@@ -216,7 +227,7 @@ static void update_tab_state(Monitor *m) {
 	while (node) {
 		struct TagTabNode *next = node->all_next;
 		if (!tab_client_in_state(m, node->client))
-			tab_node_remove(state, node);
+			tab_node_remove(m, tag, node);
 		node = next;
 	}
 
@@ -419,7 +430,7 @@ bool tab_remove_client_in_tag(Monitor *m, uint32_t tag, Client *c) {
 	struct TagTabNode *node;
 	bool changed = false;
 	while (state && (node = find_tab_node(state, c))) {
-		tab_node_remove(state, node);
+		tab_node_remove(m, tag, node);
 		changed = true;
 	}
 	return changed;
@@ -437,13 +448,13 @@ bool tab_replace_client_in_tag(Monitor *m, uint32_t tag, Client *old,
 		return false;
 	struct TagTabNode *new_node = find_tab_node(state, new);
 	if (new_node && new_node != old_node)
-		tab_node_remove(state, new_node);
+		tab_node_remove(m, tag, new_node);
 	if (state->focus_id == old->id)
 		state->focus_id = new->id;
 	old_node->client = new;
 	struct TagTabNode *node;
 	while ((node = find_tab_node(state, old)))
-		tab_node_remove(state, node);
+		tab_node_remove(m, tag, node);
 	return true;
 }
 

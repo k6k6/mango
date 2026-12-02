@@ -174,6 +174,7 @@ void handle_layer_surface_map(struct wl_listener *listener, void *data) {
 
 	// Initializes the geometry position.
 	get_layer_target_geometry(l, &l->geom);
+	l->animation.current = l->geom;
 
 	l->no_animation = 0;
 	l->dirty = false;
@@ -196,8 +197,10 @@ void handle_layer_surface_map(struct wl_listener *listener, void *data) {
 	}
 
 	// Initializes the shield.
-	l->shield =
-		wlr_scene_rect_create(l->scene, 0, 0, (float[4]){0, 0, 0, 0xff});
+	l->shield = wlr_scene_rect_create(l->scene, 0, 0,
+									  (float[4]){0, 0, 0, 0xff});
+	/* Keep the shield input-active so node_at_point() resolves it to this
+	 * layer surface. */
 	wlr_scene_node_lower_to_bottom(&l->shield->node);
 	wlr_scene_node_set_enabled(&l->shield->node, false);
 

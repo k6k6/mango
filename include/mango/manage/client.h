@@ -80,6 +80,8 @@ struct Client {
 	struct wlr_scene *image_capture_scene;
 	struct wlr_ext_image_capture_source_v1 *image_capture_source;
 	struct wlr_scene_surface *image_capture_scene_surface;
+	struct wlr_scene_rect *drag_card_shield;
+	struct wlr_scene_rect *overview_card_shield;
 	struct wlr_scene_tree *overview_scene_surface;
 	MangoJumpLabel *jump_label_node;
 	MangoDimNode *dim_node;
@@ -137,6 +139,11 @@ struct Client {
 	struct wlr_scene_tree *ov_card_tree; /* Overview card tree (root surface
 											plus all subsurface nodes). */
 	struct wl_list ov_card_surfaces;	 /* struct ov_card_surface list */
+	struct wlr_scene_tree *drag_card_tree;
+	struct wsov_live_effects *drag_card_effects;
+	struct wl_list drag_card_surfaces;
+	struct wlr_box drag_card_geom;
+	struct wlr_box drag_card_source_geom;
 
 	struct wlr_xdg_toplevel_decoration_v1 *decoration;
 	struct wl_listener foreign_activate_request;

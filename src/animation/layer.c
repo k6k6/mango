@@ -225,11 +225,10 @@ void set_layer_dir_animaiton(LayerSurface *l, struct wlr_box *geo) {
 void layer_draw_shield(LayerSurface *l) {
 	int32_t width, height;
 
-	if (!l->mapped)
+	if (!l->mapped || !l->shield)
 		return;
 
 	if (server.active_capture_count > 0 && l->shield_when_capture) {
-
 		layer_actual_size(l, &width, &height);
 
 		if (width <= 0 || height <= 0) {
@@ -241,12 +240,10 @@ void layer_draw_shield(LayerSurface *l) {
 		wlr_scene_node_set_position(&l->shield->node, 0, 0);
 		wlr_scene_rect_set_size(l->shield, width, height);
 		wlr_scene_node_set_enabled(&l->shield->node, true);
-	} else {
-		if (l->shield->node.enabled) {
-			wlr_scene_node_lower_to_bottom(&l->shield->node);
-			wlr_scene_node_set_position(&l->shield->node, 0, 0);
-			wlr_scene_node_set_enabled(&l->shield->node, false);
-		}
+	} else if (l->shield->node.enabled) {
+		wlr_scene_node_lower_to_bottom(&l->shield->node);
+		wlr_scene_node_set_position(&l->shield->node, 0, 0);
+		wlr_scene_node_set_enabled(&l->shield->node, false);
 	}
 }
 
@@ -593,6 +590,11 @@ void layer_set_pending_state(LayerSurface *l) {
 		}
 	} else {
 		l->animainit_geom = l->animation.current;
+		if (l->animation.action == MOVE &&
+			layer_open_animation_type(l) != ANIM_TYPE_ZOOM) {
+			l->animainit_geom.width = l->pending.width;
+			l->animainit_geom.height = l->pending.height;
+		}
 	}
 	if (!config.animations || !config.layer_animations || l->no_animation ||
 		l->layer_surface->current.layer ==
@@ -649,6 +651,7 @@ bool layer_draw_frame(LayerSurface *l) {
 	if (config.animations && config.layer_animations && l->animation.running &&
 		!l->no_animation) {
 		layer_animation_next_tick(l);
+		layer_draw_shield(l);
 	} else {
 		layer_draw_shield(l);
 		l->need_output_flush = false;

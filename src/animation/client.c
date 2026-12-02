@@ -3,9 +3,11 @@
 #include "mango/common/server.h"
 #include "mango/common/util.h"
 #include "mango/draw/title-message-bar.h"
+#include "mango/input/seat.h"
 #include "mango/layout/dwindle.h"
 #include "mango/layout/layout.h"
 #include "mango/manage/client.h"
+#include "mango/manage/drag_drop.h"
 #include "mango/manage/misc.h"
 #include "mango/manage/monitor.h"
 #include "mango/manage/tab.h"
@@ -344,10 +346,10 @@ void scene_buffer_apply_effect(struct wlr_scene_buffer *buffer, int32_t sx,
 	struct wlr_surface *surface = scene_surface->surface;
 	if (wlr_xdg_popup_try_from_wlr_surface(surface) != NULL)
 		return;
-
 #ifdef XWAYLAND
-	if (client_is_x11(effect_data->client))
+	if (client_is_x11(effect_data->client)) {
 		return;
+	}
 #endif
 
 	struct wlr_box natural_box;
@@ -419,8 +421,9 @@ void buffer_set_effect(Client *c, BufferData data,
 	 * client_update_xwayland_clip(). It must not enter the Wayland subsurface
 	 * tree path below, which would reset its source_box and dest_size.
 	 */
-	if (client_is_x11(c))
+	if (client_is_x11(c)) {
 		return;
+	}
 #endif
 
 	int32_t scene_x = c->animation.current.x;
@@ -571,6 +574,8 @@ void client_draw_group_bar(Client *c, struct ivec2 offsets) {
 	}
 }
 void client_draw_shield(Client *c, struct ivec2 clip_box) {
+	if (!c || !c->shield)
+		return;
 
 	int32_t shield_x = 0;
 	int32_t shield_y = 0;
@@ -1053,6 +1058,11 @@ void client_set_clip(Client *c, float factor) {
 		return;
 	workspace_overview_client_frame(c);
 
+	if (c->drag_card_tree) {
+		client_drag_card_layout(c);
+		return;
+	}
+
 	/*
 	 * Overview card mode: content is shown by the independent card tree; update
 	 * the card position/scale here and redraw the decoration nodes to match the
@@ -1183,21 +1193,21 @@ void client_set_clip(Client *c, float factor) {
 	if (factor == 1.0 && !c->overview_scene_surface) {
 		buffer_data.width_scale = 1.0;
 		buffer_data.height_scale = 1.0;
+		buffer_data.should_scale = false;
 	} else {
 		buffer_data.width_scale =
 			(float)clip_box.width / (float)actual_surface_width;
 		buffer_data.height_scale =
 			(float)clip_box.height / (float)actual_surface_height;
+		/*
+		 * Clipping applies to both the animated and committed sizes, so compare
+		 * the integer dimensions directly. This keeps slide and fade animations
+		 * out of the buffer scaling path without a resolution-dependent epsilon.
+		 */
+		buffer_data.should_scale =
+			clip_box.width > actual_surface_width ||
+			clip_box.height > actual_surface_height;
 	}
-
-	/*
-	 * Clipping must not enter the buffer scaling path by itself. Slide and fade
-	 * keep the same window size, so their computed scale is 1 and the
-	 * subsurface tree's clipped source/dest geometry must remain untouched.
-	 */
-	buffer_data.should_scale =
-		buffer_data.width_scale > 1.0f + 1e-4f ||
-		buffer_data.height_scale > 1.0f + 1e-4f;
 
 	buffer_set_effect(c, buffer_data, &clip_box);
 }
@@ -1324,7 +1334,7 @@ void client_animation_next_tick(Client *c) {
 		if (surface && server.selected_monitor &&
 			pointer_c == server.selected_monitor->sel &&
 			!server.selected_monitor->isoverview)
-			wlr_seat_pointer_notify_enter(server.seat, surface, sx, sy);
+			mango_seat_pointer_notify_enter(server.seat, surface, sx, sy);
 
 		c->need_output_flush = false;
 	}
@@ -1419,13 +1429,7 @@ void init_fadeout_client(Client *c) {
 	}
 
 	fadeout_client->animation.time_started = get_now_in_ms();
-	/*
-	 * The workspace overview composes its own copy of the fadeout snapshot.
-	 * Keep the original LyrFadeOut node disabled while wsov is active so it
-	 * cannot show through wsov's transparent background.
-	 */
-	wlr_scene_node_set_enabled(&fadeout_client->scene->node,
-							   !workspace_overview_is_active_on(c->mon));
+	wlr_scene_node_set_enabled(&fadeout_client->scene->node, true);
 	wl_list_insert(&server.fadeout_clients, &fadeout_client->fadeout_link);
 
 	request_fresh_all_monitors();
@@ -1917,6 +1921,12 @@ bool client_draw_frame(Client *c) {
 
 	if (!c || !client_surface(c)->mapped)
 		return false;
+
+	if (c->drag_card_tree) {
+		bool need_more_frames = client_set_focus_opacity(c);
+		client_drag_card_layout(c);
+		return need_more_frames;
+	}
 
 	// always render when scene is disabled
 	if (c->force_render && !c->scene->node.enabled) {
