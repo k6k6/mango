@@ -1,5 +1,6 @@
 #include "mango/overview/overview.h"
 #include "mango/animation/client.h"
+#include "mango/common/scene_node.h"
 #include "mango/common/server.h"
 #include "mango/common/util.h"
 #include "mango/draw/text-node.h"
@@ -15,8 +16,8 @@
 #include <wlr/util/edges.h>
 
 bool mango_overview_blocks_client_input_on(const Monitor *m) {
-	return m && (m->overview_input_blocked || m->isoverview ||
-				 m->is_ws_overview);
+	return m &&
+		   (m->overview_input_blocked || m->isoverview || m->is_ws_overview);
 }
 
 void mango_overview_input_barrier_begin(Monitor *m) {
@@ -222,10 +223,12 @@ void overview_layout_card(Client *c) {
 		};
 		struct wlr_fbox src;
 		client_surface_get_source_box(es, &surface_box, &src);
-		wlr_scene_node_set_enabled(&entry->buffer->node, true);
-		wlr_scene_node_set_position(&entry->buffer->node, cx0, cy0);
-		wlr_scene_buffer_set_dest_size(entry->buffer, cw, ch);
-		wlr_scene_buffer_set_source_box(entry->buffer, &src);
+		if (!client_buffer_clamp_source_box(entry->buffer, &src)) {
+			wlr_scene_node_set_enabled(&entry->buffer->node, false);
+			continue;
+		}
+		mango_scene_buffer_set_geometry(entry->buffer, true, cx0, cy0, &src, cw,
+										ch, entry->buffer->filter_mode);
 	}
 
 	if (server.active_capture_count > 0 && c->shield_when_capture &&
@@ -318,8 +321,7 @@ void overview_backup_surface(Client *c) {
 	wlr_surface_for_each_surface(client_surface(c), overview_card_surface_add,
 								 c);
 	c->overview_card_shield =
-		wlr_scene_rect_create(c->ov_card_tree, 0, 0,
-							  (float[4]){0, 0, 0, 0xff});
+		wlr_scene_rect_create(c->ov_card_tree, 0, 0, (float[4]){0, 0, 0, 0xff});
 	if (!c->overview_card_shield) {
 		overview_destroy_card(c);
 		return;

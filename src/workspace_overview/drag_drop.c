@@ -1,5 +1,5 @@
-#include "mango/workspace_overview/workspace_overview_internal.h"
 #include "mango/manage/drag_drop.h"
+#include "mango/workspace_overview/workspace_overview_internal.h"
 
 bool wsov_create_drop_indicator(void) {
 	if (!wsov.root)
@@ -52,6 +52,86 @@ static struct wsov_state *wsov_state_for_root(struct wlr_scene_tree *root) {
 	return NULL;
 }
 
+static void wsov_release_bar_item(struct wsov_bar_item *item) {
+	if (!item)
+		return;
+	for (int i = 0; i < item->buffer_count; i++) {
+		if (item->buffers[i].buffer)
+			wlr_buffer_unlock(item->buffers[i].buffer);
+	}
+	item->buffer_count = 0;
+}
+
+static struct wlr_buffer *
+wsov_render_drag_group_bar(Client *c, const struct wlr_box *source_box,
+						   int width, int height, int *bar_height) {
+	if (!c || !source_box || !bar_height || source_box->width <= 0 ||
+		source_box->height <= 0 || width <= 0 || height <= 0 ||
+		config.group_bar_height <= 0 || !c->group_bar ||
+		!client_wants_group_bar(c))
+		return NULL;
+
+	double scale_x = (double)width / source_box->width;
+	double scale_y = (double)height / source_box->height;
+	double scale = fmin(scale_x, scale_y);
+	*bar_height = MANGO_MAX(1, (int)lround(config.group_bar_height * scale));
+
+	struct wlr_box saved = c->animation.current;
+	c->animation.current = *source_box;
+	client_draw_group_bar(c, (struct ivec2){0});
+	c->animation.current = saved;
+
+	struct wlr_buffer *buffer = wsov_create_buffer(width, *bar_height);
+	if (!buffer)
+		return NULL;
+	struct wlr_render_pass *pass =
+		wlr_renderer_begin_buffer_pass(server.renderer, buffer, NULL);
+	if (!pass) {
+		wlr_buffer_drop(buffer);
+		return NULL;
+	}
+
+	struct wsov_render_resources resources = {0};
+	resources.target = buffer;
+	wsov_add_rect(pass, (struct wlr_box){0, 0, width, *bar_height},
+				  (float[4]){0, 0, 0, 0}, WLR_RENDER_BLEND_MODE_NONE);
+
+	pixman_region32_t clip;
+	pixman_region32_init_rect(&clip, 0, 0, width, *bar_height);
+	int origin_y = source_box->y - (int32_t)config.group_bar_height;
+	for (Client *cur = client_group_head(c); cur; cur = cur->group_next) {
+		if (!cur->group_bar || !cur->group_bar->scene->node.enabled)
+			continue;
+		struct wsov_bar_item item = {0};
+		wsov_capture_bar_item(cur->group_bar, &item);
+		wsov_render_bar_item_at(pass, &item, &resources, source_box->x,
+								origin_y, scale_x, scale_y, &clip);
+		wsov_release_bar_item(&item);
+	}
+	pixman_region32_fini(&clip);
+
+	if (!wlr_render_pass_submit(pass)) {
+		wsov_release_textures(&resources);
+		wlr_buffer_drop(buffer);
+		return NULL;
+	}
+	wsov_release_textures(&resources);
+	return buffer;
+}
+
+static void wsov_destroy_drag_group_bar(void) {
+	if (wsov.drag_group_bar) {
+		wlr_scene_buffer_set_buffer(wsov.drag_group_bar, NULL);
+		wlr_scene_node_destroy(&wsov.drag_group_bar->node);
+		wsov.drag_group_bar = NULL;
+	}
+	if (wsov.drag_group_bar_buffer) {
+		wlr_buffer_drop(wsov.drag_group_bar_buffer);
+		wsov.drag_group_bar_buffer = NULL;
+	}
+	wsov.drag_group_bar_height = 0;
+}
+
 static void wsov_restore_drag_live_tree(void) {
 	if (!wsov.drag_tree)
 		return;
@@ -80,6 +160,7 @@ static void wsov_restore_drag_live_tree(void) {
 }
 
 void wsov_destroy_drag_live(void) {
+	wsov_destroy_drag_group_bar();
 	wsov_restore_drag_live_tree();
 	wsov.drag_width = 0;
 	wsov.drag_height = 0;
@@ -230,6 +311,23 @@ bool wsov_begin_drag_live(struct wsov_item *item, double cursor_x,
 	wlr_scene_node_set_position(&live->tree->node, 0, 0);
 	wlr_scene_node_set_enabled(&live->tree->node, true);
 	wlr_scene_node_raise_to_top(&tree->node);
+
+	wsov.drag_group_bar_buffer = wsov_render_drag_group_bar(
+		wsov.drag_client, &source_item->workspace_geom, width, height,
+		&wsov.drag_group_bar_height);
+	if (wsov.drag_group_bar_buffer) {
+		wsov.drag_group_bar =
+			wlr_scene_buffer_create(tree, wsov.drag_group_bar_buffer);
+		if (wsov.drag_group_bar) {
+			wlr_scene_buffer_set_filter_mode(wsov.drag_group_bar,
+											 WLR_SCALE_FILTER_BILINEAR);
+			wlr_scene_buffer_set_dest_size(wsov.drag_group_bar, width,
+										   wsov.drag_group_bar_height);
+			wlr_scene_node_set_position(&wsov.drag_group_bar->node, x,
+										y - wsov.drag_group_bar_height);
+			wlr_scene_node_raise_to_top(&wsov.drag_group_bar->node);
+		}
+	}
 
 	wsov.drag_preview_x = x;
 	wsov.drag_preview_y = y;
@@ -710,11 +808,11 @@ static bool wsov_take_normal_drag_to_monitor(Client *c, double x, double y) {
 	wsov_position_cell_items(drop_cell);
 	set_selected_monitor(wsov.mon);
 	wsov_finish_drop(x, y);
-	/* Match the normal tiled drop, which restores the pre-drag floating size. */
+	/* Match the normal tiled drop, which restores the pre-drag floating size.
+	 */
 	if (!was_floating) {
 		c->float_geom = float_backup;
-		c->float_geom =
-			client_center_geometry(c, c->mon, c->float_geom, 0, 0);
+		c->float_geom = client_center_geometry(c, c->mon, c->float_geom, 0, 0);
 	}
 	return true;
 }
@@ -727,11 +825,10 @@ void workspace_overview_handle_normal_drag_motion(double x, double y) {
 	Monitor *drop_monitor = monitor_at_point(x, y);
 	bool over_wsov = workspace_overview_is_active_on(drop_monitor);
 	if (c->drag_card_tree) {
-		struct wlr_scene_tree *root =
-			server.layers[over_wsov ? LyrSpecialOverlay : LyrOverlay];
+		struct wlr_scene_tree *root = server.layers[LyrSpecialOverlay];
 		if (root && c->drag_card_tree->node.parent != root)
 			wlr_scene_node_reparent(&c->drag_card_tree->node, root);
-		if (over_wsov)
+		if (root)
 			wlr_scene_node_raise_to_top(&c->drag_card_tree->node);
 	}
 	Monitor *m;
@@ -798,8 +895,8 @@ static bool wsov_move_drag_live_to_cell(struct wsov_cell *source,
 
 	int client_capacity = target->live_client_capacity;
 	if (target->live_client_count + move_client_count > client_capacity) {
-		client_capacity = MANGO_MAX(8, client_capacity ? client_capacity * 2
-													   : 8);
+		client_capacity =
+			MANGO_MAX(8, client_capacity ? client_capacity * 2 : 8);
 		while (target->live_client_count + move_client_count > client_capacity)
 			client_capacity *= 2;
 		struct wsov_live_client *clients =
@@ -812,8 +909,8 @@ static bool wsov_move_drag_live_to_cell(struct wsov_cell *source,
 
 	int surface_capacity = target->live_surface_capacity;
 	if (target->live_surface_count + move_surface_count > surface_capacity) {
-		surface_capacity = MANGO_MAX(
-			8, surface_capacity ? surface_capacity * 2 : 8);
+		surface_capacity =
+			MANGO_MAX(8, surface_capacity ? surface_capacity * 2 : 8);
 		while (target->live_surface_count + move_surface_count >
 			   surface_capacity)
 			surface_capacity *= 2;
@@ -870,7 +967,17 @@ static bool wsov_transfer_drag_to_monitor(struct wsov_state *source,
 	struct wsov_cell *source_cell = wsov_cell_for_tag(source->source_tag);
 	if (!target_bit)
 		return false;
-	if (!source_cell ||
+	if (!source_cell)
+		return false;
+
+	bool live_trees_ready =
+		drop_cell->live_lower_tree && drop_cell->live_upper_tree;
+	if (!live_trees_ready) {
+		wsov_current = target;
+		live_trees_ready = wsov_create_cell_live_trees(drop_cell);
+		wsov_current = source;
+	}
+	if (!live_trees_ready ||
 		!wsov_move_drag_live_to_cell(source_cell, drop_cell, c))
 		return false;
 
@@ -889,6 +996,9 @@ static bool wsov_transfer_drag_to_monitor(struct wsov_state *source,
 	int drag_width = source->drag_width;
 	int drag_height = source->drag_height;
 	struct wlr_scene_tree *drag_tree = source->drag_tree;
+	struct wlr_scene_buffer *drag_group_bar = source->drag_group_bar;
+	struct wlr_buffer *drag_group_bar_buffer = source->drag_group_bar_buffer;
+	int drag_group_bar_height = source->drag_group_bar_height;
 
 	wsov_hide_drop_indicator();
 	if (oldmon) {
@@ -899,14 +1009,12 @@ static bool wsov_transfer_drag_to_monitor(struct wsov_state *source,
 	}
 	int32_t old_x = oldmon ? oldmon->m.x : target->mon->m.x;
 	int32_t old_y = oldmon ? oldmon->m.y : target->mon->m.y;
-	double scale_x =
-		oldmon && oldmon->m.width > 0
-			? (double)target->mon->m.width / oldmon->m.width
-			: 1.0;
-	double scale_y =
-		oldmon && oldmon->m.height > 0
-			? (double)target->mon->m.height / oldmon->m.height
-			: 1.0;
+	double scale_x = oldmon && oldmon->m.width > 0
+						 ? (double)target->mon->m.width / oldmon->m.width
+						 : 1.0;
+	double scale_y = oldmon && oldmon->m.height > 0
+						 ? (double)target->mon->m.height / oldmon->m.height
+						 : 1.0;
 
 	c->mon = target->mon;
 	c->tags = target_bit;
@@ -917,21 +1025,16 @@ static bool wsov_transfer_drag_to_monitor(struct wsov_state *source,
 		target->mon->m.x + (int32_t)lround((c->geom.x - old_x) * scale_x);
 	c->geom.y =
 		target->mon->m.y + (int32_t)lround((c->geom.y - old_y) * scale_y);
-	c->geom.width = MANGO_MAX(
-		1, (int32_t)lround(c->geom.width * scale_x));
-	c->geom.height = MANGO_MAX(
-		1, (int32_t)lround(c->geom.height * scale_y));
-	if (was_floating && old_width > 0 && old_height > 0 &&
-		oldmon && oldmon->m.width > 0 && oldmon->m.height > 0) {
-		c->float_geom.width = (int32_t)lround(
-			(double)old_width * scale_x);
-		c->float_geom.height = (int32_t)lround(
-			(double)old_height * scale_y);
+	c->geom.width = MANGO_MAX(1, (int32_t)lround(c->geom.width * scale_x));
+	c->geom.height = MANGO_MAX(1, (int32_t)lround(c->geom.height * scale_y));
+	if (was_floating && old_width > 0 && old_height > 0 && oldmon &&
+		oldmon->m.width > 0 && oldmon->m.height > 0) {
+		c->float_geom.width = (int32_t)lround((double)old_width * scale_x);
+		c->float_geom.height = (int32_t)lround((double)old_height * scale_y);
 		c->float_geom =
 			client_center_geometry(c, target->mon, c->float_geom, 0, 0);
 		c->geom = c->float_geom;
-		resize(c, c->geom,
-			   (ResizeOpts){.interact = 0, .skip_animation = true});
+		resize(c, c->geom, (ResizeOpts){.interact = 0, .skip_animation = true});
 	}
 	c->wsov_hidden = true;
 	client_update_visibility(c);
@@ -952,6 +1055,9 @@ static bool wsov_transfer_drag_to_monitor(struct wsov_state *source,
 	source->source_tag = 0;
 	source->drag_return_tag = 0;
 	source->drag_tree = NULL;
+	source->drag_group_bar = NULL;
+	source->drag_group_bar_buffer = NULL;
+	source->drag_group_bar_height = 0;
 	source->drag_floating_changed = false;
 	source->drag_was_floating = false;
 	source->drag_was_drag_to_tile = false;
@@ -973,13 +1079,14 @@ static bool wsov_transfer_drag_to_monitor(struct wsov_state *source,
 	target->drag_start_y = drag_start_y;
 	target->drag_grab_x = drag_grab_x;
 	target->drag_grab_y = drag_grab_y;
-	target->drag_preview_x =
-		(int)lround(x) - target->mon->m.x - drag_grab_x;
-	target->drag_preview_y =
-		(int)lround(y) - target->mon->m.y - drag_grab_y;
+	target->drag_preview_x = (int)lround(x) - target->mon->m.x - drag_grab_x;
+	target->drag_preview_y = (int)lround(y) - target->mon->m.y - drag_grab_y;
 	target->drag_width = drag_width;
 	target->drag_height = drag_height;
 	target->drag_tree = drag_tree;
+	target->drag_group_bar = drag_group_bar;
+	target->drag_group_bar_buffer = drag_group_bar_buffer;
+	target->drag_group_bar_height = drag_group_bar_height;
 	target->drag_floating_changed = drag_floating_changed;
 	target->drag_was_floating = was_floating;
 	target->drag_was_drag_to_tile = was_drag_to_tile;

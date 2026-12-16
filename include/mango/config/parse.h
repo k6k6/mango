@@ -160,6 +160,7 @@ typedef struct {
 	int32_t isfloating;
 	int32_t stayfocused;
 	int32_t isfullscreen;
+	int32_t ismaximizescreen;
 	int32_t isfakefullscreen;
 	float scroller_proportion;
 	int32_t animation_type_open;
@@ -409,7 +410,6 @@ typedef struct {
 	int32_t enable_floating_snap;
 	int32_t float_full_to_top;
 	int32_t drag_tile_to_tile;
-	int32_t drag_tile_small;
 	uint32_t swipe_min_threshold;
 	int32_t gesture_live;
 	uint32_t gesture_swipe_distance;

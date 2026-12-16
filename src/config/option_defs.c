@@ -350,8 +350,6 @@ bool parse_option(Config *config, char *key, char *value, int line_number) {
 		config->float_full_to_top = atoi(value);
 	} else if (strcmp(key, "drag_tile_to_tile") == 0) {
 		config->drag_tile_to_tile = atoi(value);
-	} else if (strcmp(key, "drag_tile_small") == 0) {
-		config->drag_tile_small = atoi(value);
 	} else if (strcmp(key, "swipe_min_threshold") == 0) {
 		config->swipe_min_threshold = atoi(value);
 	} else if (strcmp(key, "gesture_live") == 0) {
@@ -1529,6 +1527,7 @@ bool parse_option(Config *config, char *key, char *value, int line_number) {
 		rule->isfloating = -1;
 		rule->stayfocused = -1;
 		rule->isfullscreen = -1;
+		rule->ismaximizescreen = -1;
 		rule->isfakefullscreen = -1;
 		rule->no_border = -1;
 		rule->no_animation = -1;
@@ -1684,6 +1683,8 @@ bool parse_option(Config *config, char *key, char *value, int line_number) {
 					rule->scroller_proportion = atof(val);
 				} else if (strcmp(key, "is_fullscreen") == 0) {
 					rule->isfullscreen = atoi(val);
+				} else if (strcmp(key, "is_maximized") == 0) {
+					rule->ismaximizescreen = atoi(val);
 				} else if (strcmp(key, "is_fake_fullscreen") == 0) {
 					rule->isfakefullscreen = atoi(val);
 				} else if (strcmp(key, "global_key_binding") == 0) {
@@ -2573,7 +2574,6 @@ void set_value_default() {
 	config.monocle_no_gap = 0;
 	config.snap_distance = 30;
 	config.drag_tile_to_tile = 1;
-	config.drag_tile_small = 1;
 	config.enable_floating_snap = 0;
 	config.float_full_to_top = 0;
 	config.swipe_min_threshold = 1;
@@ -2903,7 +2903,6 @@ void override_config(void) {
 		CLAMP_INT(config.xwayland_ignore_scale, 0, 1);
 	config.syncobj_enable = CLAMP_INT(config.syncobj_enable, 0, 1);
 	config.drag_tile_to_tile = CLAMP_INT(config.drag_tile_to_tile, 0, 1);
-	config.drag_tile_small = CLAMP_INT(config.drag_tile_small, 0, 1);
 	config.allow_tearing = CLAMP_INT(config.allow_tearing, 0, 2);
 	config.hdr_depth = CLAMP_INT(config.hdr_depth, 0, 2);
 	config.allow_shortcuts_inhibit =

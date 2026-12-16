@@ -1,6 +1,5 @@
 #include "mango/manage/client.h"
 #include "mango/animation/client.h"
-#include "mango/manage/drag_drop.h"
 #include "mango/common/input-event-codes.h"
 #include "mango/common/log.h"
 #include "mango/common/scene_node.h"
@@ -19,6 +18,7 @@
 #include "mango/layout/layout.h"
 #include "mango/layout/scroll.h"
 #include "mango/layout/tag_ratio.h"
+#include "mango/manage/drag_drop.h"
 #include "mango/manage/layer.h"
 #include "mango/manage/misc.h"
 #include "mango/manage/monitor.h"
@@ -483,6 +483,8 @@ void client_update_xwayland_clip(Client *c, struct wlr_box *clip) {
 	int32_t win_y = c->geom.y + (int32_t)c->bw;
 	int32_t inner_w = c->geom.width - 2 * (int32_t)c->bw;
 	int32_t inner_h = c->geom.height - 2 * (int32_t)c->bw;
+	int32_t current_w = c->animation.current.width - 2 * (int32_t)c->bw;
+	int32_t current_h = c->animation.current.height - 2 * (int32_t)c->bw;
 
 	/*
 	 * Whole window visible: sample it exactly as the scene draws it, so a
@@ -531,7 +533,9 @@ void client_update_xwayland_clip(Client *c, struct wlr_box *clip) {
 			.height = (float)clip->height * scale,
 		};
 		bool zoom_like = clip->x == 0 && clip->y == 0 &&
-						 clip->width < inner_w && clip->height < inner_h;
+						 clip->width == current_w &&
+						 clip->height == current_h &&
+						 (clip->width < inner_w || clip->height < inner_h);
 		if (zoom_like) {
 			src.x = 0;
 			src.y = 0;
@@ -1269,7 +1273,7 @@ Client *client_focus_top(Monitor *m) {
 	return NULL;
 }
 
-Client *get_next_stack_client(Client *c, bool reverse) {
+Client *get_next_stack_client(Client *c, bool reverse, bool skip_master) {
 	if (!c || !c->mon)
 		return NULL;
 
@@ -1282,7 +1286,8 @@ Client *get_next_stack_client(Client *c, bool reverse) {
 			if (next->isunglobal)
 				continue;
 
-			if (next != c && next->mon && VISIBLEON(next, c->mon))
+			if (next != c && next->mon && VISIBLEON(next, c->mon) &&
+				(!skip_master || !next->ismaster))
 				return next;
 		}
 	} else {
@@ -1293,7 +1298,8 @@ Client *get_next_stack_client(Client *c, bool reverse) {
 			if (next->isunglobal)
 				continue;
 
-			if (next != c && next->mon && VISIBLEON(next, c->mon))
+			if (next != c && next->mon && VISIBLEON(next, c->mon) &&
+				(!skip_master || !next->ismaster))
 				return next;
 		}
 	}
@@ -1585,6 +1591,7 @@ void apply_fixed_rule_properties(Client *c, const ConfigWinRule *r) {
 void apply_runtime_rule_properties(Client *c, const ConfigWinRule *r) {
 	APPLY_INT_PROP(c, r, isfloating);
 	APPLY_INT_PROP(c, r, isfullscreen);
+	APPLY_INT_PROP(c, r, ismaximizescreen);
 	APPLY_INT_PROP(c, r, isfakefullscreen);
 	APPLY_INT_PROP(c, r, isnamedscratchpad);
 	APPLY_INT_PROP(c, r, isglobal);
@@ -1822,6 +1829,7 @@ void client_set_rules(Client *c, Monitor **rule_mon, uint32_t *rule_tags) {
 
 	int32_t fullscreen_state_backup =
 		c->isfullscreen || client_wants_fullscreen(c);
+	int32_t maximized_state_backup = c->ismaximizescreen;
 
 	bool stay_focused_blocked = client_stay_focused_blocks(c);
 	bool should_init_get_focus =
@@ -1852,6 +1860,10 @@ void client_set_rules(Client *c, Monitor **rule_mon, uint32_t *rule_tags) {
 	}
 
 	client_set_fullscreen(c, fullscreen_state_backup, true);
+
+	if (!fullscreen_state_backup && maximized_state_backup) {
+		client_set_maximize_screen(c, 1, true);
+	}
 
 	if (c->isfakefullscreen) {
 		client_set_fake_fullscreen(c, 1);
@@ -2090,18 +2102,35 @@ bool xwayland_scene_buffer_point_accepts_input(struct wlr_scene_buffer *buffer,
 	if (!scene_surface)
 		return false;
 
-	double tx = *sx, ty = *sy;
+	double surface_x = *sx;
+	double surface_y = *sy;
+	if (buffer->dst_width > 0 && buffer->dst_height > 0) {
+		struct wlr_fbox src = buffer->src_box;
+		if (wlr_fbox_empty(&src)) {
+			src.width = buffer->buffer->width;
+			src.height = buffer->buffer->height;
+		}
+		surface_x = src.x + surface_x * src.width / (double)buffer->dst_width;
+		surface_y = src.y + surface_y * src.height / (double)buffer->dst_height;
+	}
+
+	double consumer_scale = 1.0;
 	MangoSceneNode *scene_data = mango_scene_node_find(&buffer->node);
 	if (scene_data && scene_data->type == X11) {
 		Client *c = scene_data->owner;
 #ifdef XWAYLAND
 		if (config.xwayland_ignore_scale && c->xwayland_scale > 0.f) {
-			tx *= c->xwayland_scale;
-			ty *= c->xwayland_scale;
+			consumer_scale = c->xwayland_scale;
 		}
 #endif
 	}
-	return wlr_surface_point_accepts_input(scene_surface->surface, tx, ty);
+	if (!wlr_surface_point_accepts_input(scene_surface->surface, surface_x,
+										 surface_y)) {
+		return false;
+	}
+	*sx = surface_x / consumer_scale;
+	*sy = surface_y / consumer_scale;
+	return true;
 }
 
 void handle_new_xdg_toplevel(struct wl_listener *listener, void *data) {
@@ -2117,6 +2146,7 @@ void handle_new_xdg_toplevel(struct wl_listener *listener, void *data) {
 	c = toplevel->base->data = ecalloc(1, sizeof(*c));
 	c->animation_type_open = ANIM_TYPE_UNSET;
 	c->animation_type_close = ANIM_TYPE_UNSET;
+	wl_list_init(&c->wayland_scale_surfaces);
 	c->surface.xdg = toplevel->base;
 	c->bw = config.borderpx;
 
@@ -2243,8 +2273,7 @@ void init_client_properties(Client *c) {
 	c->drag_card_tree = NULL;
 	c->drag_card_effects = NULL;
 	memset(&c->drag_card_geom, 0, sizeof(c->drag_card_geom));
-	memset(&c->drag_card_source_geom, 0,
-		   sizeof(c->drag_card_source_geom));
+	memset(&c->drag_card_source_geom, 0, sizeof(c->drag_card_source_geom));
 	wl_list_init(&c->drag_card_surfaces);
 	c->force_render = 0;
 	c->activation_bypass = 0;
@@ -2326,6 +2355,9 @@ void handle_client_map(struct wl_listener *listener, void *data) {
 		c->type == XDGShell
 			? wlr_scene_xdg_surface_create(c->scene, c->surface.xdg)
 			: wlr_scene_subsurface_tree_create(c->scene, client_surface(c));
+	c->surface_clip = (struct wlr_box){0};
+	if (c->type == XDGShell)
+		client_init_wayland_surface_scaling(c);
 	mango_scene_node_set(&c->scene->node, c->type, c);
 
 	client_init_xwayland(c);
@@ -2570,7 +2602,7 @@ static void client_tag_states_update(Client *old, Client *new, bool replace) {
 	}
 	if (replace && scroller_changed && old->mon)
 		scroller_sync_current(old->mon);
-	if (!replace && tab_changed && old->mon)
+	if (tab_changed && old->mon)
 		tab_sync_current(old->mon);
 }
 
@@ -2765,6 +2797,8 @@ void handle_client_unmap(struct wl_listener *listener, void *data) {
 
 	init_client_properties(c);
 
+	if (c->type == XDGShell)
+		client_cleanup_wayland_surface_scaling(c);
 	wlr_scene_node_destroy(&c->scene->node);
 	/* This must run after client_set_monitor() and the generic focus cleanup.
 	 */
@@ -3188,8 +3222,7 @@ void client_view_on_monitor(const Arg *arg, bool want_animation, Monitor *m,
 	if (!m || (arg->ui != (~0 & TAGMASK) && m->isoverview)) {
 		return;
 	}
-	if (m->is_ws_overview && arg->ui != UINT32_MAX &&
-		(arg->ui & TAG0_MASK))
+	if (m->is_ws_overview && arg->ui != UINT32_MAX && (arg->ui & TAG0_MASK))
 		return;
 
 	if (arg->ui == 0) {
@@ -3648,6 +3681,11 @@ void reset_maximizescreen_size(Client *c) {
 	struct wlr_box geom;
 	int32_t gappoh, gappov;
 
+	/* Scroller positions maximized clients together with their stack. Resetting
+	 * them here would overwrite that geometry before the layout runs. */
+	if (!c || !c->mon || is_scroller_layout(c->mon))
+		return;
+
 	maximize_screen_gaps(c, &gappoh, &gappov);
 
 	geom.x = c->mon->w.x + gappoh;
@@ -3764,8 +3802,7 @@ void clear_fullscreen_for_incoming_tiled_client(Client *incoming) {
 void clear_fullscreen_flag(Client *c) {
 	uint32_t id = c->mon->pertag->ltidxs[get_client_tag_idx(c)]->id;
 
-	if (!c->isfloating && (is_scroller_layout_id(id) ||
-						   (id == MONOCLE && config.monocle_tab_mode))) {
+	if (!c->isfloating && is_scroller_layout_id(id)) {
 		return;
 	}
 
@@ -4052,6 +4089,9 @@ void client_replace(Client *c, Client *w, bool is_group_change_member,
 
 	if (w->group_bar && !is_group_change_member) {
 		wlr_scene_node_set_enabled(&w->group_bar->scene->node, false);
+	}
+	if (w->tab_bar) {
+		wlr_scene_node_set_enabled(&w->tab_bar->scene->node, false);
 	}
 
 	wlr_scene_node_set_enabled(&w->jump_label_node->scene->node, false);

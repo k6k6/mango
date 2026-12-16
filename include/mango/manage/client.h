@@ -244,6 +244,11 @@ struct Client {
 	bool snapshot_temp_visible;
 	/* per-frame: surface clipped away by the draw path */
 	bool is_surface_hidden;
+	/* last subsurface-tree clip installed for a native Wayland client */
+	struct wlr_box surface_clip;
+	struct wl_list wayland_scale_surfaces;
+	struct wlr_box wayland_scale_view;
+	bool wayland_scale_active;
 	/* temporarily hidden while workspace overview renders offscreen previews */
 	bool wsov_hidden;
 };
@@ -357,7 +362,7 @@ Client *direction_select(const Arg *arg);
  * will focus the topmost client of this mon, when actually will
  * only return that client */
 Client *client_focus_top(Monitor *m);
-Client *get_next_stack_client(Client *c, bool reverse);
+Client *get_next_stack_client(Client *c, bool reverse, bool skip_master);
 float *get_border_color(Client *c);
 float *get_dim_color(Client *c);
 

@@ -18,11 +18,6 @@ int32_t is_special_animation_rule(Client *client);
 void set_overview_enter_animation(Client *c);
 void set_client_open_animation(Client *c, struct wlr_box geo);
 
-void scene_buffer_apply_effect(struct wlr_scene_buffer *buffer, int32_t sx,
-							   int32_t sy, void *data);
-void buffer_set_effect(Client *c, BufferData data,
-					   const struct wlr_box *window_clip);
-
 void client_draw_shadow(Client *c, struct ivec2 offsets);
 void client_draw_group_bar(Client *c, struct ivec2 offsets);
 void global_draw_group_bar(Client *c, int32_t x, int32_t y, int32_t width,
@@ -42,7 +37,9 @@ void client_set_drop_area_color(Client *c);
 void client_set_drop_area(Client *c);
 
 /* ---------- central rendering entry point ---------- */
-void client_set_clip(Client *c, float factor);
+void client_set_clip(Client *c);
+void client_init_wayland_surface_scaling(Client *c);
+void client_cleanup_wayland_surface_scaling(Client *c);
 void client_animation_set_progress(Client *c, double p);
 void client_animation_resume(Client *c, double remaining);
 void fadeout_client_animation_next_tick(Client *c);
@@ -74,5 +71,9 @@ void client_start_focus_animation(Client *c, bool focused);
 bool client_step_focus_animation(Client *c, double linear_progress);
 bool client_set_focus_opacity(Client *c);
 bool client_draw_frame(Client *c);
+bool client_source_box_clamp(struct wlr_fbox *src, double max_width,
+							 double max_height);
+bool client_buffer_clamp_source_box(struct wlr_scene_buffer *buffer,
+									struct wlr_fbox *src);
 
 #endif
