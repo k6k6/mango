@@ -371,6 +371,7 @@ typedef struct {
 	uint32_t animation_duration_move;
 	uint32_t animation_duration_open;
 	uint32_t animation_duration_tag;
+	uint32_t animation_duration_overview;
 	uint32_t animation_duration_close;
 	uint32_t animation_duration_focus;
 	uint32_t animation_duration_wsov_open;
@@ -379,6 +380,7 @@ typedef struct {
 	AnimationCurve animation_curve_move;
 	AnimationCurve animation_curve_open;
 	AnimationCurve animation_curve_tag;
+	AnimationCurve animation_curve_overview;
 	AnimationCurve animation_curve_close;
 	AnimationCurve animation_curve_focus;
 	AnimationCurve animation_curve_opafadein;
@@ -469,6 +471,7 @@ typedef struct {
 	int32_t idleinhibit_when_fullscreen;
 	int32_t sloppyfocus;
 	int32_t warpcursor;
+	int32_t cursor_open_warp;
 	int32_t drag_corner;
 	int32_t drag_warp_cursor;
 	int32_t enable_border_resize;

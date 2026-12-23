@@ -173,6 +173,8 @@ bool parse_option(Config *config, char *key, char *value, int line_number) {
 		config->animation_duration_open = atoi(value);
 	} else if (strcmp(key, "animation_duration_tag") == 0) {
 		config->animation_duration_tag = atoi(value);
+	} else if (strcmp(key, "animation_duration_overview") == 0) {
+		config->animation_duration_overview = atoi(value);
 	} else if (strcmp(key, "animation_duration_close") == 0) {
 		config->animation_duration_close = atoi(value);
 	} else if (strcmp(key, "animation_duration_focus") == 0) {
@@ -207,6 +209,15 @@ bool parse_option(Config *config, char *key, char *value, int line_number) {
 			mango_error(false, WLR_ERROR,
 						"Failed to parse "
 						"animation_curve_tag: \033[1m\033[31m%s\033[0m\n",
+						value);
+			return false;
+		}
+	} else if (strcmp(key, "animation_curve_overview") == 0) {
+		if (!parse_animation_curve_value(&config->animation_curve_overview,
+										 value)) {
+			mango_error(false, WLR_ERROR,
+						"Failed to parse "
+						"animation_curve_overview: \033[1m\033[31m%s\033[0m\n",
 						value);
 			return false;
 		}
@@ -629,6 +640,8 @@ bool parse_option(Config *config, char *key, char *value, int line_number) {
 		config->sloppyfocus = atoi(value);
 	} else if (strcmp(key, "warp_cursor") == 0) {
 		config->warpcursor = atoi(value);
+	} else if (strcmp(key, "cursor_open_warp") == 0) {
+		config->cursor_open_warp = atoi(value);
 	} else if (strcmp(key, "drag_corner") == 0) {
 		config->drag_corner = atoi(value);
 	} else if (strcmp(key, "drag_warp_cursor") == 0) {
@@ -2492,6 +2505,7 @@ void set_value_default() {
 	config.animation_duration_move = 500;
 	config.animation_duration_open = 400;
 	config.animation_duration_tag = 300;
+	config.animation_duration_overview = 300;
 	config.animation_duration_close = 300;
 	config.animation_duration_focus = 0;
 	config.animation_duration_wsov_open = 260;
@@ -2618,6 +2632,7 @@ void set_value_default() {
 	config.axis_bind_apply_timeout = 100;
 
 	config.warpcursor = 1;
+	config.cursor_open_warp = 0;
 	config.drag_corner = 3;
 	config.drag_warp_cursor = 1;
 	config.enable_border_resize = 1;
@@ -2671,6 +2686,7 @@ void set_value_default() {
 	set_bezier_curve(&config.animation_curve_move, 0.46, 1.0, 0.29, 0.99);
 	set_bezier_curve(&config.animation_curve_open, 0.46, 1.0, 0.29, 0.99);
 	set_bezier_curve(&config.animation_curve_tag, 0.46, 1.0, 0.29, 0.99);
+	config.animation_curve_overview = config.animation_curve_tag;
 	set_bezier_curve(&config.animation_curve_close, 0.46, 1.0, 0.29, 0.99);
 	set_bezier_curve(&config.animation_curve_focus, 0.46, 1.0, 0.29, 0.99);
 	set_bezier_curve(&config.animation_curve_opafadein, 0.46, 1.0, 0.29, 0.99);
@@ -2821,6 +2837,8 @@ void override_config(void) {
 		CLAMP_INT(config.animation_duration_open, 0, 50000);
 	config.animation_duration_tag =
 		CLAMP_INT(config.animation_duration_tag, 0, 50000);
+	config.animation_duration_overview =
+		CLAMP_INT(config.animation_duration_overview, 0, 50000);
 	config.animation_duration_close =
 		CLAMP_INT(config.animation_duration_close, 0, 50000);
 	config.animation_duration_focus =
@@ -2918,6 +2936,7 @@ void override_config(void) {
 		CLAMP_INT(config.idleinhibit_when_fullscreen, 0, 1);
 	config.sloppyfocus = CLAMP_INT(config.sloppyfocus, 0, 1);
 	config.warpcursor = CLAMP_INT(config.warpcursor, 0, 1);
+	config.cursor_open_warp = CLAMP_INT(config.cursor_open_warp, 0, 1);
 	config.drag_corner = CLAMP_INT(config.drag_corner, 0, 4);
 	config.drag_warp_cursor = CLAMP_INT(config.drag_warp_cursor, 0, 1);
 	config.enable_border_resize = CLAMP_INT(config.enable_border_resize, 0, 1);

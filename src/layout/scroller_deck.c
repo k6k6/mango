@@ -14,6 +14,9 @@
 #include <string.h>
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_cursor.h>
+#ifdef XWAYLAND
+#include <wlr/xwayland.h>
+#endif
 
 /* Deck member whose column the shared scroller code is arranging right now. */
 static Client *arranging_active;
@@ -454,6 +457,21 @@ bool scroller_deck_center_window(Client *c) {
 
 /* ---- Focus ---- */
 
+/* Keep non-input windows in the deck, but don't let them trap keyboard
+ * traversal or override the ordinary close-focus fallback. */
+static bool deck_can_focus(Client *c) {
+	struct wlr_surface *surface = client_surface(c);
+	if (c->no_focus || !surface || !surface->mapped)
+		return false;
+#ifdef XWAYLAND
+	if (client_is_x11(c) &&
+		wlr_xwayland_surface_icccm_input_model(c->surface.xwayland) ==
+			WLR_ICCCM_INPUT_MODEL_NONE)
+		return false;
+#endif
+	return true;
+}
+
 bool scroller_deck_hidden_tab(Client *c) {
 	return c && c->mon && !c->mon->isoverview && c->is_tab_hidden &&
 		   scroller_deck_is_layout(c->mon);
@@ -499,8 +517,7 @@ Client *scroller_deck_focus_after_close(Client *c) {
 			after = true;
 			continue;
 		}
-		if (!scroller_deck_is_member(it, m) || it->no_focus ||
-			!client_surface(it)->mapped)
+		if (!scroller_deck_is_member(it, m) || !deck_can_focus(it))
 			continue;
 		if (after)
 			return it;
@@ -553,7 +570,8 @@ int32_t focus_deck(const Arg *arg) {
 		if (link == &server.clients)
 			continue;
 		Client *tc = wl_container_of(link, tc, link);
-		if (scroller_deck_is_member(tc, m)) {
+		if (scroller_deck_is_member(tc, m) &&
+			(!focus_in_deck || deck_can_focus(tc))) {
 			target = tc;
 			break;
 		}
@@ -562,7 +580,7 @@ int32_t focus_deck(const Arg *arg) {
 	if (focus_in_deck) {
 		if (target == m->sel)
 			return 0;
-		client_focus(target, 1);
+		client_focus(target, 1, false);
 		if (config.warpcursor)
 			pointer_warp_to_client(target);
 		return 0;

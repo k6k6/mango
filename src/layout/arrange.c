@@ -1157,14 +1157,12 @@ void pre_calculate_before_arrange(Monitor *m, bool want_animation,
 
 	wl_list_for_each(c, &server.clients, link) {
 		bool visible = VISIBLEON(c, m);
-		if (!only_calculate &&
-			!workspace_overview_is_capturing_layout_on(m) &&
-			VISIBLEON(m->sel, m) &&
-			!ISFULLSCREEN(m->sel) &&
+		if (!only_calculate && !workspace_overview_is_capturing_layout_on(m) &&
+			VISIBLEON(m->sel, m) && !ISFULLSCREEN(m->sel) &&
 			!m->sel->isoverlay &&
 			!(config.float_full_to_top && m->sel->isfloating) &&
-			!wsov_hidden_from_arrange(m, m->sel) &&
-			visible && ISFULLSCREEN(c) && !c->isoverlay) {
+			!wsov_hidden_from_arrange(m, m->sel) && visible &&
+			ISFULLSCREEN(c) && !c->isoverlay) {
 			clear_fullscreen_and_maximize_screen_state(c);
 		}
 
@@ -1179,7 +1177,7 @@ void pre_calculate_before_arrange(Monitor *m, bool want_animation,
 		}
 
 		if (from_view && m->sel == NULL && c->isglobal && visible) {
-			client_focus(c, 1);
+			client_focus(c, 1, false);
 		}
 
 		if (c->isminimized) {
