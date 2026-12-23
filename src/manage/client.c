@@ -2093,6 +2093,8 @@ bool xwayland_scene_buffer_point_accepts_input(struct wlr_scene_buffer *buffer,
 	if (buffer->dst_width > 0 && buffer->dst_height > 0) {
 		struct wlr_fbox src = buffer->src_box;
 		if (wlr_fbox_empty(&src)) {
+			if (!buffer->buffer)
+				return false;
 			src.width = buffer->buffer->width;
 			src.height = buffer->buffer->height;
 		}
@@ -2829,6 +2831,8 @@ void handle_client_destroy(struct wl_listener *listener, void *data) {
 		wl_list_remove(&c->destroy_decoration.link);
 		wl_list_remove(&c->set_decoration_mode.link);
 	}
+	if (c->type == XDGShell)
+		client_cleanup_wayland_surface_scaling(c);
 	switcher_remove_client(c);
 	workspace_overview_client_removed(c);
 	pointer_client_destroyed(c);

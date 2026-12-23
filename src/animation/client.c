@@ -51,6 +51,7 @@ struct wayland_scale_surface {
 	struct wl_list link;
 	struct wl_listener commit;
 	struct wl_listener new_subsurface;
+	struct wl_listener buffer_destroy;
 	struct wlr_addon surface_addon;
 	wlr_scene_buffer_point_accepts_input_func_t original_point_accepts_input;
 };
@@ -76,6 +77,54 @@ wayland_scale_surface_find(Client *c, struct wlr_surface *surface) {
 	struct wayland_scale_surface *state;
 	state = wl_container_of(addon, state, surface_addon);
 	return state;
+}
+
+static void
+wayland_scale_surface_detach_buffer(struct wayland_scale_surface *state,
+									bool restore_input) {
+	if (!state || !state->buffer)
+		return;
+	if (restore_input) {
+		state->buffer->point_accepts_input =
+			state->original_point_accepts_input;
+	}
+	wl_list_remove(&state->buffer_destroy.link);
+	wl_list_init(&state->buffer_destroy.link);
+	state->buffer = NULL;
+	state->original_point_accepts_input = NULL;
+	state->input_scaled = false;
+	state->input_width = 0;
+	state->input_height = 0;
+}
+
+static void handle_wayland_scale_buffer_destroy(struct wl_listener *listener,
+												void *data) {
+	struct wayland_scale_surface *state =
+		wl_container_of(listener, state, buffer_destroy);
+	wayland_scale_surface_detach_buffer(state, false);
+}
+
+static void
+wayland_scale_surface_attach_buffer(struct wayland_scale_surface *state,
+									struct wlr_scene_buffer *buffer) {
+	if (!state || !buffer || state->buffer == buffer)
+		return;
+	wayland_scale_surface_detach_buffer(state, true);
+	state->buffer = buffer;
+	state->original_point_accepts_input = buffer->point_accepts_input;
+	state->buffer_destroy.notify = handle_wayland_scale_buffer_destroy;
+	wl_signal_add(&buffer->node.events.destroy, &state->buffer_destroy);
+}
+
+static void wayland_scale_surface_destroy(struct wayland_scale_surface *state) {
+	if (!state)
+		return;
+	wayland_scale_surface_detach_buffer(state, true);
+	wl_list_remove(&state->commit.link);
+	wl_list_remove(&state->new_subsurface.link);
+	wlr_addon_finish(&state->surface_addon);
+	wl_list_remove(&state->link);
+	free(state);
 }
 
 static bool
@@ -914,11 +963,10 @@ static void wayland_buffer_apply_scale(struct wlr_scene_buffer *buffer,
 	struct wayland_scale_surface *state =
 		wayland_scale_surface_find(scale->client, surface);
 	if (!state)
+		state = wayland_scale_surface_add(scale->client, surface);
+	if (!state)
 		return;
-	if (state->buffer != buffer) {
-		state->buffer = buffer;
-		state->original_point_accepts_input = buffer->point_accepts_input;
-	}
+	wayland_scale_surface_attach_buffer(state, buffer);
 	state->input_scaled = false;
 	int32_t surface_w = surface->current.width;
 	int32_t surface_h = surface->current.height;
@@ -1130,7 +1178,7 @@ static void client_replay_wayland_surface(struct wayland_scale_surface *state) {
 	Client *c = state ? state->client : NULL;
 	struct wlr_scene_node *buffer_node =
 		state && state->buffer ? &state->buffer->node : NULL;
-	if (!c || !c->wayland_scale_active || !buffer_node ||
+	if (!c || !c->wayland_scale_active || !c->surface.xdg || !buffer_node ||
 		!buffer_node->parent) {
 		return;
 	}
@@ -1218,11 +1266,7 @@ static void handle_wayland_scale_surface_commit(struct wl_listener *listener,
 static void wayland_scale_surface_addon_destroy(struct wlr_addon *addon) {
 	struct wayland_scale_surface *state;
 	state = wl_container_of(addon, state, surface_addon);
-	wlr_addon_finish(addon);
-	wl_list_remove(&state->commit.link);
-	wl_list_remove(&state->new_subsurface.link);
-	wl_list_remove(&state->link);
-	free(state);
+	wayland_scale_surface_destroy(state);
 }
 
 static const struct wlr_addon_interface wayland_scale_surface_addon_impl = {
@@ -1249,6 +1293,7 @@ wayland_scale_surface_add(Client *c, struct wlr_surface *surface) {
 		ecalloc(1, sizeof(struct wayland_scale_surface));
 	state->client = c;
 	state->surface = surface;
+	wl_list_init(&state->buffer_destroy.link);
 	state->commit.notify = handle_wayland_scale_surface_commit;
 	state->new_subsurface.notify = handle_wayland_scale_new_subsurface;
 	wlr_addon_init(&state->surface_addon, &surface->addons, c,
@@ -1301,14 +1346,7 @@ void client_cleanup_wayland_surface_scaling(Client *c) {
 	struct wayland_scale_surface *state;
 	struct wayland_scale_surface *tmp;
 	wl_list_for_each_safe(state, tmp, &c->wayland_scale_surfaces, link) {
-		if (state->buffer)
-			state->buffer->point_accepts_input =
-				state->original_point_accepts_input;
-		wl_list_remove(&state->commit.link);
-		wl_list_remove(&state->new_subsurface.link);
-		wlr_addon_finish(&state->surface_addon);
-		wl_list_remove(&state->link);
-		free(state);
+		wayland_scale_surface_destroy(state);
 	}
 	if (was_active && c->scene_surface)
 		wayland_scene_tree_reset_filter(c->scene_surface);
@@ -1636,7 +1674,7 @@ void client_animation_next_tick(Client *c) {
 			c->animation.tagouting = false;
 			client_update_visibility(c);
 			c->animation.tagouted = true;
-			c->animation.current = c->geom;
+			c->animation.current = c->animainit_geom = c->geom;
 			client_set_clip(c);
 		} else {
 			/* Snap to the final box: an interpolated one can be a pixel off,
@@ -1818,8 +1856,10 @@ void client_animation_resume(Client *c, double remaining) {
 			c->animation.tagouting = false;
 			client_update_visibility(c);
 			c->animation.tagouted = true;
-			c->animation.current = c->geom;
+			c->animation.current = c->animainit_geom = c->geom;
 			client_set_clip(c);
+		} else {
+			client_set_finish_geometry(c);
 		}
 		c->need_output_flush = false;
 		return;
